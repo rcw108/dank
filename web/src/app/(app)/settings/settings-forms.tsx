@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef, useState, useTransition } from "react";
+import { useActionState } from "react";
 import { Moon } from "lucide-react";
 import { Sun } from "lucide-react";
 import { setTheme, useTheme, type Theme } from "@/components/theme/use-theme";
@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import type { InvestorProfile } from "@/lib/data/types";
 import {
-  requestAccountDeletion,
   requestEmailChange,
   requestProfileChange,
   type RequestState,
@@ -78,7 +77,7 @@ export function ProfileForm({ profile }: { profile: InvestorProfile }) {
       </Field>
       <Feedback state={state} />
       <Button type="submit" variant="outline" disabled={pending}>
-        {pending ? "Sending…" : "Request change"}
+        {pending ? "Sending…" : "Save"}
       </Button>
     </form>
   );
@@ -103,7 +102,7 @@ export function EmailForm({ email }: { email: string }) {
       </Field>
       <Feedback state={state} />
       <Button type="submit" variant="outline" disabled={pending}>
-        {pending ? "Sending…" : "Request email change"}
+        {pending ? "Sending…" : "Change email"}
       </Button>
     </form>
   );
@@ -140,54 +139,5 @@ export function ThemeSwitch() {
         </button>
       ))}
     </div>
-  );
-}
-
-export function DeleteAccount() {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [state, setState] = useState<RequestState>(idle);
-  const [pending, startTransition] = useTransition();
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="danger"
-        onClick={() => dialogRef.current?.showModal()}
-        className="w-full"
-      >
-        Delete account
-      </Button>
-      <Feedback state={state} />
-      <dialog
-        ref={dialogRef}
-        className="m-auto w-[min(28rem,calc(100%-2.5rem))] rounded-card border border-line bg-surface p-6 text-fg backdrop:bg-black/60"
-      >
-        <h2 className="text-xl">Delete your account?</h2>
-        <p className="mt-3 text-muted">
-          We&apos;ll send a request to close your DANK Capital account. Our team
-          will contact you about your remaining capital before anything is
-          closed.
-        </p>
-        <div className="mt-6 grid gap-3">
-          <Button
-            variant="danger"
-            className="border border-negative/50"
-            disabled={pending}
-            onClick={() =>
-              startTransition(async () => {
-                setState(await requestAccountDeletion());
-                dialogRef.current?.close();
-              })
-            }
-          >
-            {pending ? "Sending…" : "Send deletion request"}
-          </Button>
-          <Button variant="outline" onClick={() => dialogRef.current?.close()}>
-            Keep my account
-          </Button>
-        </div>
-      </dialog>
-    </>
   );
 }

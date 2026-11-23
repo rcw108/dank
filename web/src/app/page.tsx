@@ -28,8 +28,8 @@ export default function Welcome() {
       />
       <p className="mt-5 max-w-sm text-muted">
         Your capital, returns{" "}
-        {features.withdrawals ? "and withdrawal requests" : "and operations"} —
-        the same account you use on dank.capital.
+        {features.requests ? "and withdrawal requests" : "and operations"} — the
+        same account you use on dank.capital.
       </p>
 
       <LinkButton

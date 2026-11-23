@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       DANK Sync
- * Description:       Connects dank.capital to the DANK Capital investor app: confirms investors at app login and sends them the figures of their account page whenever they change, and once a day as interest accrues.
- * Version:           1.1.0
+ * Description:       Connects dank.capital to the DANK Capital investor app: confirms investors at app login, sends them the figures of their account page whenever they change and once a day, and submits their withdrawal and profile requests through the site's own forms.
+ * Version:           1.2.0
  * Requires at least: 6.4
  * Requires PHP:      8.0
  * Author:            DANK Capital
@@ -21,8 +21,9 @@ if (!defined('ABSPATH')) {
 
 require_once __DIR__ . '/includes/core.php';
 require_once __DIR__ . '/includes/account.php';
+require_once __DIR__ . '/includes/forms.php';
 
-const VERSION        = '1.1.0';
+const VERSION        = '1.2.0';
 const OPT_SETTINGS   = 'dank_sync_settings';
 const OPT_SECRET     = 'dank_sync_secret';
 const OPT_LOG        = 'dank_sync_log';
@@ -333,6 +334,38 @@ add_action('rest_api_init', function (): void {
         'permission_callback' => __NAMESPACE__ . '\\rest_verify',
     ]);
 });
+
+add_action('rest_api_init', function (): void {
+    register_rest_route('dank-sync/v1', '/forms/(?P<kind>withdraw|profile|security)', [
+        'methods'             => 'POST',
+        'callback'            => __NAMESPACE__ . '\\rest_form',
+        'permission_callback' => __NAMESPACE__ . '\\rest_verify',
+    ]);
+});
+
+/**
+ * POST /wp-json/dank-sync/v1/forms/{withdraw|profile|security}   (signed)
+ * {"wp_user_id": 146, "request_id": "uuid", "fields": {...}}
+ * The app has already confirmed the investor (login + emailed code); the
+ * site still applies all of its own rules.
+ */
+function rest_form(WP_REST_Request $request)
+{
+    $kind = (string) $request->get_param('kind');
+    $body = json_decode($request->get_body(), true);
+    $body = is_array($body) ? $body : [];
+
+    $user = get_userdata((int) ($body['wp_user_id'] ?? 0));
+    if (!is_investor($user ?: null)) {
+        return new WP_Error('dank_sync_not_investor', 'Not an investor', ['status' => 403]);
+    }
+    $fields = is_array($body['fields'] ?? null) ? $body['fields'] : [];
+    $result = Forms\submit($kind, $user, $fields, substr((string) ($body['request_id'] ?? ''), 0, 64));
+    log_event([(int) $user->ID], 'app form: ' . $kind, [
+        'ok' => $result['ok'], 'status' => $result['ok'] ? 200 : 422, 'message' => $result['ok'] ? 'entry #' . $result['entry_id'] : $result['message'],
+    ]);
+    return $result;
+}
 
 function rest_verify(WP_REST_Request $request)
 {

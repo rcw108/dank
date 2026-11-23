@@ -8,14 +8,10 @@ import { PageHeader } from "@/components/app/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, SectionTitle } from "@/components/ui/section";
 import { getAccount } from "@/lib/data/account";
+import { features } from "@/lib/features";
 import { investorName } from "@/lib/format";
 import { signOut } from "./actions";
-import {
-  DeleteAccount,
-  EmailForm,
-  ProfileForm,
-  ThemeSwitch,
-} from "./settings-forms";
+import { EmailForm, ProfileForm, ThemeSwitch } from "./settings-forms";
 
 export const metadata: Metadata = { title: "Account" };
 
@@ -54,7 +50,6 @@ export default function SettingsPage() {
             Log out
           </Button>
         </form>
-        <DeleteAccount />
       </div>
 
       <LegalFooter />
@@ -87,18 +82,19 @@ async function Settings() {
         </div>
       </div>
 
-      <section aria-label="Personal details" className="mt-10">
-        <SectionTitle>Personal details</SectionTitle>
-        <p className="mb-5 text-sm text-muted">
-          Changes are reviewed by our team before they appear in your account.
-        </p>
-        <ProfileForm profile={profile} />
-      </section>
+      {features.requests ? (
+        <>
+          <section aria-label="Personal details" className="mt-10">
+            <SectionTitle>Personal details</SectionTitle>
+            <ProfileForm profile={profile} />
+          </section>
 
-      <section aria-label="Email" className="mt-10">
-        <SectionTitle>Email</SectionTitle>
-        <EmailForm email={profile.email} />
-      </section>
+          <section aria-label="Email" className="mt-10">
+            <SectionTitle>Email</SectionTitle>
+            <EmailForm email={profile.email} />
+          </section>
+        </>
+      ) : null}
     </>
   );
 }

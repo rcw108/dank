@@ -1,24 +1,25 @@
 "use server";
 
-import { randomInt } from "node:crypto";
 import { requireUser } from "@/lib/auth/user";
 import { getAccount } from "@/lib/data/account";
-import { createClient } from "@/lib/supabase/server";
 import { features } from "@/lib/features";
+import { createClient } from "@/lib/supabase/server";
+import { submitSiteForm } from "@/lib/wordpress/forms";
 import { withdrawalSchema } from "@/lib/withdrawal";
+
+export type WithdrawalResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
 const UNAVAILABLE =
   "Withdrawal requests from the app are coming soon. Please use dank.capital for now.";
-
-export type WithdrawalResult =
-  { ok: true; reference: string } | { ok: false; error: string };
 
 /** Emails a one-time code to confirm the request (the site asks for the password). */
 export async function sendWithdrawalCode(): Promise<{
   ok: boolean;
   error?: string;
 }> {
-  if (!features.withdrawals) return { ok: false, error: UNAVAILABLE };
+  if (!features.requests) return { ok: false, error: UNAVAILABLE };
   const user = await requireUser();
   if (!user)
     return { ok: false, error: "Your session has ended. Log in again." };
@@ -40,11 +41,18 @@ export async function sendWithdrawalCode(): Promise<{
   return { ok: true };
 }
 
+/**
+ * Files the request through the site's own withdrawal form (Gravity Forms
+ * form 10), so the team receives it exactly like one filed on dank.capital.
+ * The app only checks who is asking (session + emailed code); the amount
+ * rules (10% of capital, $50,000 left, card limit, one request per day)
+ * are applied by the site.
+ */
 export async function submitWithdrawal(
   input: unknown,
 ): Promise<WithdrawalResult> {
-  // Hidden until requests reach the site's form: never report a fake success.
-  if (!features.withdrawals) return { ok: false, error: UNAVAILABLE };
+  // Hidden until the site connection is tested: never report a fake success.
+  if (!features.requests) return { ok: false, error: UNAVAILABLE };
   // Server Actions are public endpoints: authorize inside the action itself.
   const user = await requireUser();
   if (!user)
@@ -64,28 +72,6 @@ export async function submitWithdrawal(
         "Your account hasn't been set up yet. Contact DANK Capital support.",
     };
   }
-  const { summary, rules } = account;
-  if (summary.currentCapital <= rules.minimumBalance) {
-    return {
-      ok: false,
-      error: "Withdrawals open when your balance is above $50,000.",
-    };
-  }
-  if (request.amount > summary.currentCapital) {
-    return {
-      ok: false,
-      error: "The amount is more than your current capital.",
-    };
-  }
-  if (
-    request.details.method === "card" &&
-    request.amount > rules.cardDailyLimit
-  ) {
-    return {
-      ok: false,
-      error: `Card withdrawals are limited to $${rules.cardDailyLimit} per day.`,
-    };
-  }
 
   // Confirm with the emailed code; it must belong to the signed-in investor.
   const supabase = await createClient();
@@ -101,8 +87,17 @@ export async function submitWithdrawal(
     };
   }
 
-  // Step 4: forward to the dank-sync WP endpoint, which creates the
-  // Gravity Forms entry (form 10) so the team handles it as today.
-  const reference = `WR-${randomInt(100000, 999999)}`;
-  return { ok: true, reference };
+  const result = await submitSiteForm(
+    "withdraw",
+    account.wpUserId,
+    request.requestId,
+    {
+      amount: String(request.amount),
+      ...request.details,
+    },
+  );
+  if (!result.ok) {
+    return { ok: false, error: result.message, fieldErrors: result.errors };
+  }
+  return { ok: true, message: result.message };
 }

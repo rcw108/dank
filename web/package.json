@@ -8,13 +8,14 @@
     "start": "next start",
     "lint": "eslint",
     "test:contract": "tsx --conditions=react-server tests/sync/contract.test.ts",
-    "test:php": "php ../wordpress/dank-sync/tools/extract-calc.php ../wordpress/theme-src/hello-theme-dank > /dev/null && php ../wordpress/dank-sync/tests/core-test.php && php ../wordpress/dank-sync/tests/account-test.php"
+    "test:withdrawal": "tsx tests/sync/withdrawal.test.ts",
+    "test:php": "php ../wordpress/dank-sync/tools/extract-calc.php ../wordpress/theme-src/hello-theme-dank > /dev/null && php ../wordpress/dank-sync/tests/core-test.php && php ../wordpress/dank-sync/tests/account-test.php && php ../wordpress/dank-sync/tests/forms-test.php"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
     "lucide-react": "^1.67.0",
-    "next": "16.4.4",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
@@ -27,7 +28,7 @@
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.4.4",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"

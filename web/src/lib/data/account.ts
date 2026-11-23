@@ -6,6 +6,7 @@ import type { Account, Appeal, Operation, Referral } from "./types";
 
 type InvestorRow = {
   user_id: string;
+  wp_user_id: number;
   email: string;
   first_name: string;
   last_name: string;
@@ -49,7 +50,7 @@ type OperationRow = {
 };
 
 const INVESTOR_COLUMNS =
-  "user_id, email, first_name, last_name, appeal, company_name, phone, current_capital, capital_as_of, net_annualized_return, return_note, interest_received, total_invested, total_withdrawn, referral, min_withdraw_balance, card_daily_limit, synced_at";
+  "user_id, wp_user_id, email, first_name, last_name, appeal, company_name, phone, current_capital, capital_as_of, net_annualized_return, return_note, interest_received, total_invested, total_withdrawn, referral, min_withdraw_balance, card_daily_limit, synced_at";
 const OPERATION_COLUMNS =
   "id, op_date, type, amount, present_capital, muted, note, rate, direction";
 // PostgREST / Postgres codes for a table or column that doesn't exist yet
@@ -95,6 +96,7 @@ export const getAccount = cache(async (): Promise<Account | null> => {
   const num = (value: number | null) => Number(value ?? 0);
 
   return {
+    wpUserId: Number(row.wp_user_id),
     profile: {
       id: row.user_id,
       firstName: row.first_name,

@@ -28,7 +28,7 @@ export async function proxy(request: NextRequest) {
 
   if (isAppRoute && !signedIn) return redirectTo("/login");
   // Hidden feature: old links and bookmarks land on the overview.
-  if (pathname.startsWith("/withdraw") && !features.withdrawals)
+  if (pathname.startsWith("/withdraw") && !features.requests)
     return redirectTo("/overview");
   if ((pathname === "/login" || pathname === "/") && signedIn)
     return redirectTo("/overview");

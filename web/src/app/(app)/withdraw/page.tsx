@@ -34,7 +34,6 @@ async function Withdraw() {
     <WithdrawFlow
       capital={summary.currentCapital}
       minimumBalance={rules.minimumBalance}
-      cardDailyLimit={rules.cardDailyLimit}
       email={profile.email}
     />
   );

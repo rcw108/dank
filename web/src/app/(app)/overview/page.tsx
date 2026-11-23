@@ -91,9 +91,9 @@ async function Capital() {
         </p>
 
         <div
-          className={`mt-6 grid gap-3 ${features.withdrawals ? "grid-cols-2" : "grid-cols-1"}`}
+          className={`mt-6 grid gap-3 ${features.requests ? "grid-cols-2" : "grid-cols-1"}`}
         >
-          {features.withdrawals ? (
+          {features.requests ? (
             <LinkButton href="/withdraw" className="uppercase">
               Withdraw
             </LinkButton>

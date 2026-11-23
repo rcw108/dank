@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Check } from "lucide-react";
 import { CreditCard } from "lucide-react";
 import { Landmark } from "lucide-react";
@@ -10,14 +10,26 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { Card } from "@/components/ui/section";
 import { formatUsd } from "@/lib/format";
-import { METHODS, methodSchema, type Method } from "@/lib/withdrawal";
+import {
+  CARD_LIMIT,
+  maxWithdrawal,
+  METHODS,
+  methodSchema,
+  type Method,
+} from "@/lib/withdrawal";
 import { sendWithdrawalCode, submitWithdrawal } from "./actions";
 
 type Props = {
   capital: number;
   minimumBalance: number;
-  cardDailyLimit: number;
   email: string;
+};
+
+// The site's messages come back under its own field names.
+const SITE_FIELD: Record<string, string> = {
+  payee: "payeeFirst",
+  holder: "holderFirst",
+  bankAddress: "bankStreet",
 };
 
 type Details = Record<string, string>;
@@ -26,12 +38,7 @@ type Errors = Record<string, string | undefined>;
 const STEPS = ["Amount", "Payout details", "Review"] as const;
 const METHOD_ICONS = { card: CreditCard, wire: Landmark, check: Mail } as const;
 
-export function WithdrawFlow({
-  capital,
-  minimumBalance,
-  cardDailyLimit,
-  email,
-}: Props) {
+export function WithdrawFlow({ capital, minimumBalance, email }: Props) {
   const [step, setStep] = useState(0);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<Method>("wire");
@@ -41,17 +48,20 @@ export function WithdrawFlow({
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [reference, setReference] = useState<string | null>(null);
+  const [doneMessage, setDoneMessage] = useState<string | null>(null);
+  // One id per attempt: if the answer is lost and the investor taps again,
+  // the site still files the request once.
+  const requestIdRef = useRef<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const eligible = capital > minimumBalance;
+  const max = maxWithdrawal(capital, minimumBalance);
   const amountValue = Number(amount);
 
-  if (reference) {
-    return <Done reference={reference} amount={amountValue} email={email} />;
+  if (doneMessage !== null) {
+    return <Done message={doneMessage} amount={amountValue} email={email} />;
   }
 
-  if (!eligible) {
+  if (max === null) {
     return (
       <Card className="p-6">
         <h2 className="text-lg">Withdrawals aren&apos;t available yet</h2>
@@ -70,8 +80,8 @@ export function WithdrawFlow({
   function validateAmount(): boolean {
     let error: string | undefined;
     if (!amount || !(amountValue > 0)) error = "Enter an amount above zero.";
-    else if (amountValue > capital)
-      error = `You can withdraw up to ${formatUsd(capital)}.`;
+    else if (max !== null && amountValue > max)
+      error = `You can withdraw up to ${formatUsd(max)} now.`;
     setErrors({ amount: error });
     return !error;
   }
@@ -79,9 +89,9 @@ export function WithdrawFlow({
   function validateDetails(): boolean {
     const result = methodSchema.safeParse({ method, ...details });
     if (result.success) {
-      if (method === "card" && amountValue > cardDailyLimit) {
+      if (method === "card" && amountValue > CARD_LIMIT) {
         setErrors({
-          method: `Card withdrawals are limited to ${formatUsd(cardDailyLimit)} per day. Lower the amount or choose another method.`,
+          method: `Card deposits are limited to ${formatUsd(CARD_LIMIT)} per day. Lower the amount or choose another method.`,
         });
         return false;
       }
@@ -124,9 +134,23 @@ export function WithdrawFlow({
         details: { method, ...details },
         confirmed,
         code,
+        requestId: (requestIdRef.current ??= crypto.randomUUID()),
       });
-      if (result.ok) setReference(result.reference);
-      else setSubmitError(result.error);
+      if (result.ok) {
+        setDoneMessage(result.message);
+        return;
+      }
+      // The code was used up; fix the request, then ask for a new one.
+      setSubmitError(result.error);
+      setCodeSent(false);
+      setCode("");
+      const siteErrors: Errors = {};
+      for (const [field, message] of Object.entries(result.fieldErrors ?? {}))
+        siteErrors[SITE_FIELD[field] ?? field] = message;
+      if (Object.keys(siteErrors).length) {
+        setErrors(siteErrors);
+        setStep("amount" in siteErrors ? 0 : 1);
+      }
     });
   }
 
@@ -170,13 +194,13 @@ export function WithdrawFlow({
           </Field>
           <ul className="space-y-2 text-sm text-muted">
             <li>
-              Withdrawals are available while your balance is above{" "}
-              {formatUsd(minimumBalance)}.
+              You can withdraw up to {formatUsd(max)} now: at most 10% of your
+              capital, and {formatUsd(minimumBalance)} must stay in the account.
             </li>
             <li>
-              Card withdrawals are limited to {formatUsd(cardDailyLimit)} per
-              day.
+              Card deposits are limited to {formatUsd(CARD_LIMIT)} per day.
             </li>
+            <li>One withdrawal request per day.</li>
           </ul>
         </div>
       ) : null}
@@ -278,19 +302,37 @@ export function WithdrawFlow({
                   error={errors.bankName}
                 />
               </Field>
-              <Field
-                label="Account holder name"
-                name="accountHolder"
-                error={errors.accountHolder}
-              >
-                <Input
-                  name="accountHolder"
-                  autoComplete="name"
-                  value={details.accountHolder ?? ""}
-                  onChange={set("accountHolder")}
-                  error={errors.accountHolder}
-                />
-              </Field>
+              <fieldset className="grid grid-cols-2 gap-3">
+                <legend className="col-span-2 mb-2 text-sm text-muted">
+                  Account holder
+                </legend>
+                <Field
+                  label="First name"
+                  name="holderFirst"
+                  error={errors.holderFirst}
+                >
+                  <Input
+                    name="holderFirst"
+                    autoComplete="given-name"
+                    value={details.holderFirst ?? ""}
+                    onChange={set("holderFirst")}
+                    error={errors.holderFirst}
+                  />
+                </Field>
+                <Field
+                  label="Last name"
+                  name="holderLast"
+                  error={errors.holderLast}
+                >
+                  <Input
+                    name="holderLast"
+                    autoComplete="family-name"
+                    value={details.holderLast ?? ""}
+                    onChange={set("holderLast")}
+                    error={errors.holderLast}
+                  />
+                </Field>
+              </fieldset>
               <Field
                 label="Account number"
                 name="accountNumber"
@@ -332,34 +374,151 @@ export function WithdrawFlow({
                   error={errors.swift}
                 />
               </Field>
+              <fieldset className="flex flex-col gap-3">
+                <legend className="mb-1 text-sm text-muted">
+                  Bank address (optional)
+                </legend>
+                <Input
+                  name="bankStreet"
+                  aria-label="Street address"
+                  placeholder="Street address"
+                  autoComplete="off"
+                  value={details.bankStreet ?? ""}
+                  onChange={set("bankStreet")}
+                  error={errors.bankStreet}
+                />
+                <Input
+                  name="bankStreet2"
+                  aria-label="Address line 2"
+                  placeholder="Address line 2"
+                  autoComplete="off"
+                  value={details.bankStreet2 ?? ""}
+                  onChange={set("bankStreet2")}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    name="bankCity"
+                    aria-label="City"
+                    placeholder="City"
+                    autoComplete="off"
+                    value={details.bankCity ?? ""}
+                    onChange={set("bankCity")}
+                  />
+                  <Input
+                    name="bankState"
+                    aria-label="State / Province"
+                    placeholder="State / Province"
+                    autoComplete="off"
+                    value={details.bankState ?? ""}
+                    onChange={set("bankState")}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    name="bankZip"
+                    aria-label="ZIP / Postal code"
+                    placeholder="ZIP / Postal code"
+                    autoComplete="off"
+                    value={details.bankZip ?? ""}
+                    onChange={set("bankZip")}
+                  />
+                  <Input
+                    name="bankCountry"
+                    aria-label="Country"
+                    placeholder="Country"
+                    autoComplete="off"
+                    value={details.bankCountry ?? ""}
+                    onChange={set("bankCountry")}
+                  />
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className="mb-1 text-sm text-muted">
+                  For Further Credit instructions?
+                </legend>
+                <p className="mb-3 text-xs text-faint">
+                  Commonly used for wires to brokerages or other intermediaries.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["No", "Yes"] as const).map((choice) => (
+                    <label key={choice} className="cursor-pointer">
+                      <input
+                        type="radio"
+                        name="furtherCredit"
+                        value={choice}
+                        checked={(details.furtherCredit ?? "No") === choice}
+                        onChange={set("furtherCredit")}
+                        className="peer sr-only"
+                      />
+                      <span className="flex min-h-11 items-center justify-center rounded-pill border border-line text-sm transition-colors peer-checked:border-accent peer-checked:bg-accent/10 peer-checked:text-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent">
+                        {choice}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {details.furtherCredit === "Yes" ? (
+                  <div className="mt-3">
+                    <Field
+                      label="For Further Credit instructions"
+                      name="furtherCreditNote"
+                      error={errors.furtherCreditNote}
+                    >
+                      <Textarea
+                        name="furtherCreditNote"
+                        value={details.furtherCreditNote ?? ""}
+                        onChange={set("furtherCreditNote")}
+                      />
+                    </Field>
+                  </div>
+                ) : null}
+              </fieldset>
             </>
           ) : null}
 
           {method === "check" ? (
             <>
+              <fieldset className="grid grid-cols-2 gap-3">
+                <legend className="col-span-2 mb-2 text-sm text-muted">
+                  Check to
+                </legend>
+                <Field
+                  label="First name"
+                  name="payeeFirst"
+                  error={errors.payeeFirst}
+                >
+                  <Input
+                    name="payeeFirst"
+                    autoComplete="given-name"
+                    value={details.payeeFirst ?? ""}
+                    onChange={set("payeeFirst")}
+                    error={errors.payeeFirst}
+                  />
+                </Field>
+                <Field
+                  label="Last name"
+                  name="payeeLast"
+                  error={errors.payeeLast}
+                >
+                  <Input
+                    name="payeeLast"
+                    autoComplete="family-name"
+                    value={details.payeeLast ?? ""}
+                    onChange={set("payeeLast")}
+                    error={errors.payeeLast}
+                  />
+                </Field>
+              </fieldset>
               <Field
-                label="Make the check payable to"
-                name="payableTo"
-                error={errors.payableTo}
-              >
-                <Input
-                  name="payableTo"
-                  autoComplete="name"
-                  value={details.payableTo ?? ""}
-                  onChange={set("payableTo")}
-                  error={errors.payableTo}
-                />
-              </Field>
-              <Field
-                label="Delivery address"
-                name="deliveryAddress"
-                error={errors.deliveryAddress}
+                label="Where to deliver OR deposit"
+                name="deliverTo"
+                error={errors.deliverTo}
+                hint="In case of deposit, the name of the bank and the account. Deposits only within Mexico."
               >
                 <Textarea
-                  name="deliveryAddress"
+                  name="deliverTo"
                   autoComplete="street-address"
-                  value={details.deliveryAddress ?? ""}
-                  onChange={set("deliveryAddress")}
+                  value={details.deliverTo ?? ""}
+                  onChange={set("deliverTo")}
                 />
               </Field>
             </>
@@ -502,6 +661,8 @@ function ReviewRow({
 }
 
 function summarize(method: Method, d: Details): [string, string][] {
+  const name = (first?: string, last?: string) =>
+    [first, last].filter(Boolean).join(" ");
   if (method === "card") {
     const digits = (d.cardNumber ?? "").replace(/\D/g, "");
     return [
@@ -510,28 +671,33 @@ function summarize(method: Method, d: Details): [string, string][] {
     ];
   }
   if (method === "wire") {
-    return [
+    const address = [d.bankStreet, d.bankCity, d.bankState, d.bankCountry]
+      .filter(Boolean)
+      .join(", ");
+    const rows: [string, string][] = [
       ["Bank", d.bankName ?? ""],
-      ["Account holder", d.accountHolder ?? ""],
+      ["Account holder", name(d.holderFirst, d.holderLast)],
       ["Account", `•••• ${(d.accountNumber ?? "").slice(-4)}`],
-      ...(d.routingNumber
-        ? [["Routing number", d.routingNumber] as [string, string]]
-        : []),
-      ...(d.swift ? [["SWIFT", d.swift] as [string, string]] : []),
     ];
+    if (d.routingNumber) rows.push(["Routing number", d.routingNumber]);
+    if (d.swift) rows.push(["SWIFT", d.swift]);
+    if (address) rows.push(["Bank address", address]);
+    if (d.furtherCredit === "Yes" && d.furtherCreditNote)
+      rows.push(["Further credit", d.furtherCreditNote]);
+    return rows;
   }
   return [
-    ["Payable to", d.payableTo ?? ""],
-    ["Deliver to", d.deliveryAddress ?? ""],
+    ["Check to", name(d.payeeFirst, d.payeeLast)],
+    ["Where to deliver", d.deliverTo ?? ""],
   ];
 }
 
 function Done({
-  reference,
+  message,
   amount,
   email,
 }: {
-  reference: string;
+  message: string;
   amount: number;
   email: string;
 }) {
@@ -542,10 +708,12 @@ function Done({
       </span>
       <h2 className="mt-6 text-2xl">Request sent</h2>
       <p className="mt-3 max-w-sm text-muted">
-        We received your request to withdraw {formatUsd(amount)}. Our team will
-        review it and reply to {email}.
+        {message ||
+          `We received your request to withdraw ${formatUsd(amount)}.`}
       </p>
-      <p className="mt-4 text-sm text-faint">Reference {reference}</p>
+      <p className="mt-4 text-sm text-faint">
+        A confirmation was sent to {email}.
+      </p>
       <div className="mt-8 grid w-full gap-3">
         <LinkButton href="/overview" className="uppercase">
           Back to overview

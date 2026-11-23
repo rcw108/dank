@@ -77,6 +77,8 @@ export type WithdrawalRules = {
 };
 
 export type Account = {
+  /** The investor's WordPress user id (server-side use; not passed to the client). */
+  wpUserId: number;
   profile: InvestorProfile;
   summary: AccountSummary;
   /** In the site's table order (oldest first). */
