@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       DANK Sync
  * Description:       Connects dank.capital to the DANK Capital investor app: confirms investors at app login, sends them the figures of their account page whenever they change and once a day, and submits their withdrawal and profile requests through the site's own forms.
- * Version:           1.2.0
+ * Version:           1.3.0
  * Requires at least: 6.4
  * Requires PHP:      8.0
  * Author:            DANK Capital
@@ -23,7 +23,7 @@ require_once __DIR__ . '/includes/core.php';
 require_once __DIR__ . '/includes/account.php';
 require_once __DIR__ . '/includes/forms.php';
 
-const VERSION        = '1.2.0';
+const VERSION        = '1.3.0';
 const OPT_SETTINGS   = 'dank_sync_settings';
 const OPT_SECRET     = 'dank_sync_secret';
 const OPT_LOG        = 'dank_sync_log';
@@ -34,7 +34,7 @@ const DAILY_HOOK     = 'dank_sync_daily';
 const CALC_TIMEZONE  = 'America/Mexico_City';
 const MAX_ATTEMPTS   = 5;
 const BATCH_SIZE     = 25;
-const DEFAULT_APP    = 'https://dank-nine.vercel.app';
+const DEFAULT_APP    = 'https://dankcapital.vercel.app';
 const DEFAULT_ROLE   = 'investor';
 
 /* -------------------------------------------------------------------------
@@ -336,6 +336,14 @@ add_action('rest_api_init', function (): void {
 });
 
 add_action('rest_api_init', function (): void {
+    register_rest_route('dank-sync/v1', '/login-code', [
+        'methods'             => 'POST',
+        'callback'            => __NAMESPACE__ . '\\rest_login_code',
+        'permission_callback' => __NAMESPACE__ . '\\rest_verify',
+    ]);
+});
+
+add_action('rest_api_init', function (): void {
     register_rest_route('dank-sync/v1', '/forms/(?P<kind>withdraw|profile|security)', [
         'methods'             => 'POST',
         'callback'            => __NAMESPACE__ . '\\rest_form',
@@ -388,6 +396,69 @@ function rest_check(WP_REST_Request $request): array
         return ['investor' => false];
     }
     return ['investor' => true, 'snapshot' => snapshot((int) $user->ID)];
+}
+
+/* -------------------------------------------------------------------------
+ * REST: the site emails the app's login code
+ * POST /wp-json/dank-sync/v1/login-code   {"email": "...", "code": "123456"}   (signed)
+ * Supabase creates the code; the site sends it through its own mail setup,
+ * so the email comes from dank.capital like every other email of the site.
+ * ---------------------------------------------------------------------- */
+
+const CODE_GAP_SECONDS = 30; // at most one email per 30 s per investor
+const CODE_PER_HOUR    = 6;  // and 6 per hour
+
+function rest_login_code(WP_REST_Request $request)
+{
+    $params = json_decode($request->get_body(), true);
+    $params = is_array($params) ? $params : [];
+    $email  = sanitize_email((string) ($params['email'] ?? ''));
+    $code   = (string) ($params['code'] ?? '');
+    $user   = $email ? get_user_by('email', $email) : false;
+
+    if (!preg_match('/^\d{6,10}$/', $code)) {
+        return new WP_Error('dank_sync_bad_code', 'Invalid code', ['status' => 400]);
+    }
+    if (!$user instanceof WP_User || !is_investor($user)) {
+        return new WP_Error('dank_sync_not_investor', 'Not an investor', ['status' => 403]);
+    }
+
+    $key  = 'dank_sync_code_' . $user->ID;
+    $now  = time();
+    $sent = array_filter((array) get_transient($key), fn ($t) => is_int($t) && $t > $now - HOUR_IN_SECONDS);
+    if (($sent && max($sent) > $now - CODE_GAP_SECONDS) || count($sent) >= CODE_PER_HOUR) {
+        return new WP_Error('dank_sync_too_many', 'Too many codes', ['status' => 429]);
+    }
+
+    $ok = wp_mail(
+        $user->user_email,
+        'Your DANK Capital login code',
+        login_code_email($code),
+        ['Content-Type: text/html; charset=UTF-8']
+    );
+    if ($ok) {
+        $sent[] = $now;
+        set_transient($key, array_values($sent), HOUR_IN_SECONDS);
+    }
+    log_event([(int) $user->ID], 'app login code', [
+        'ok' => $ok, 'status' => $ok ? 200 : 500, 'message' => $ok ? 'emailed' : 'wp_mail failed',
+    ]);
+    return $ok ? ['sent' => true] : new WP_Error('dank_sync_mail_failed', 'Email not sent', ['status' => 502]);
+}
+
+function login_code_email(string $code): string
+{
+    $code = esc_html($code);
+    return <<<HTML
+<div style="background:#0D232B;padding:32px 16px;font-family:Poppins,Arial,sans-serif;color:#ffffff">
+  <div style="max-width:440px;margin:0 auto;text-align:center">
+    <p style="font-size:20px;font-weight:600;margin:0 0 8px">DANK Capital</p>
+    <p style="margin:0 0 24px;color:#b9c7c9">Enter this code in the app to log in.</p>
+    <p style="font-size:34px;letter-spacing:8px;font-weight:700;color:#45C7AD;margin:0 0 24px">{$code}</p>
+    <p style="margin:0;color:#b9c7c9;font-size:13px">The code expires in 10 minutes. If you didn't ask for it, ignore this email.</p>
+  </div>
+</div>
+HTML;
 }
 
 /* -------------------------------------------------------------------------

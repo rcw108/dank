@@ -82,6 +82,12 @@ function wp_next_scheduled($h) { return $GLOBALS['events'][$h] ?? false; }
 function wp_schedule_event($t, $recurrence, $h) { $GLOBALS['events'][$h] = $t; }
 function wp_clear_scheduled_hook($h) {}
 function register_rest_route($ns, $route, $args) { $GLOBALS['routes']["$ns$route"] = $args; }
+const HOUR_IN_SECONDS = 3600;
+$GLOBALS['mails'] = []; $GLOBALS['transients'] = [];
+function wp_mail($to, $subject, $body, $headers = []) { $GLOBALS['mails'][] = compact('to', 'subject', 'body'); return true; }
+function get_transient($k) { return $GLOBALS['transients'][$k] ?? false; }
+function set_transient($k, $v, $ttl = 0) { $GLOBALS['transients'][$k] = $v; return true; }
+function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES); }
 
 // Stand-ins for the theme's helpers (inc/functions-to-use.php). The real ones
 // are checked against the real account page by account-test.php.
@@ -162,6 +168,17 @@ $sub = ($route['callback'])(new WP_REST_Request([], '{"email":"subscriber@exampl
 check('non-investor → investor: false, no data', $sub === ['investor' => false]);
 $none = ($route['callback'])(new WP_REST_Request([], '{"email":"nobody@example.com"}'));
 check('unknown email → investor: false', $none === ['investor' => false]);
+
+// ---- Login code email ---------------------------------------------------------
+$code = $GLOBALS['routes']['dank-sync/v1/login-code'] ?? null;
+check('login-code route registered and signed', $code && $code['permission_callback'] === 'DankSync\\rest_verify');
+$send = fn ($body) => ($code['callback'])(new WP_REST_Request([], json_encode($body)));
+$r = $send(['email' => 'investor@example.com', 'code' => '482913']);
+check('investor gets the code by email', $r === ['sent' => true] && count($GLOBALS['mails']) === 1
+    && $GLOBALS['mails'][0]['to'] === 'Investor@Example.com' && str_contains($GLOBALS['mails'][0]['body'], '482913'));
+check('second code within 30 s is refused', $send(['email' => 'investor@example.com', 'code' => '111111']) instanceof WP_Error && count($GLOBALS['mails']) === 1);
+check('non-investor gets no email', $send(['email' => 'subscriber@example.com', 'code' => '123456']) instanceof WP_Error && count($GLOBALS['mails']) === 1);
+check('only digits are sent as a code', $send(['email' => 'ben@example.com', 'code' => '<b>12</b>']) instanceof WP_Error && count($GLOBALS['mails']) === 1);
 
 $broken = DankSync\snapshot(115);
 check('calculation error → no figures, error reported', $broken['account'] === null && str_contains((string) $broken['account_error'], 'boom'));

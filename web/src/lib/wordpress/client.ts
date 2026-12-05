@@ -9,6 +9,42 @@ export type InvestorCheck =
   | { status: "unavailable"; reason: string };
 
 /**
+ * Asks dank.capital to email the login code. The site sends it through its
+ * own mail setup, so it arrives from dank.capital. "limited": the site
+ * refused because codes were requested too often.
+ */
+export async function emailLoginCode(
+  email: string,
+  code: string,
+): Promise<"sent" | "limited" | "failed"> {
+  if (!WP_SYNC_SECRET) return "failed";
+  const body = JSON.stringify({ email, code });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  try {
+    const response = await fetch(
+      `${WORDPRESS_URL}/wp-json/dank-sync/v1/login-code`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Dank-Timestamp": timestamp,
+          "X-Dank-Signature": sign(WP_SYNC_SECRET, timestamp, body),
+        },
+        body,
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+    if (response.ok) return "sent";
+    console.error("[login] WordPress did not send the code", response.status);
+    return response.status === 429 ? "limited" : "failed";
+  } catch (error) {
+    console.error("[login] WordPress unreachable for the code", error);
+    return "failed";
+  }
+}
+
+/**
  * Asks dank.capital whether this email belongs to a user with the investor
  * role. The answer includes the investor's current data, so login also
  * refreshes the account.

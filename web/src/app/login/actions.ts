@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { applySnapshot, revokeByEmail } from "@/lib/sync/apply";
-import { checkInvestor } from "@/lib/wordpress/client";
+import { checkInvestor, emailLoginCode } from "@/lib/wordpress/client";
 
 export type LoginState =
   | { step: "email"; error?: string; email?: string }
@@ -51,23 +51,10 @@ export async function requestCode(
   }
 
   if (allowed) {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { shouldCreateUser: false },
-    });
+    const error = await sendCode(email);
     if (error) {
-      console.error(
-        "[login] signInWithOtp failed",
-        error.status,
-        error.message,
-      );
       await settle(startedAt);
-      return {
-        step: "email",
-        email,
-        error: friendlyError(error.message, error.status),
-      };
+      return { step: "email", email, error };
     }
   } else {
     console.info("[login] code not sent: not an investor");
@@ -75,6 +62,28 @@ export async function requestCode(
 
   await settle(startedAt);
   return { step: "code", email, sentAt: Date.now() };
+}
+
+/**
+ * Supabase creates the one-time code without emailing it; dank.capital
+ * emails it through the site's own mail setup. verifyCode() checks it with
+ * Supabase as before. Returns an error message, or null when sent.
+ */
+async function sendCode(email: string): Promise<string | null> {
+  const { data, error } = await createAdminClient().auth.admin.generateLink({
+    type: "magiclink",
+    email,
+  });
+  const code = data?.properties?.email_otp;
+  if (error || !code) {
+    console.error("[login] code not created", error?.status, error?.message);
+    return friendlyError(error?.message ?? "", error?.status);
+  }
+
+  const sent = await emailLoginCode(email, code);
+  if (sent === "limited") return friendlyError("rate limit", 429);
+  if (sent === "failed") return friendlyError("", undefined);
+  return null;
 }
 
 /**
